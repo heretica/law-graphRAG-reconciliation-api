@@ -1,0 +1,14 @@
+# MCP Server Requirements for Grand Débat National
+
+# MCP SDK
+mcp>=1.0.0
+
+# Pydantic for data validation
+pydantic>=2.0.0
+
+# The nano_graphrag package is imported from the parent project
+# It requires these dependencies:
+# - openai
+# - tiktoken
+# - networkx
+# - graspologic (optional, for advanced graph algorithms)

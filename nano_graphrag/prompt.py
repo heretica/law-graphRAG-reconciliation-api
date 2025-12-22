@@ -518,3 +518,197 @@ PROMPTS["default_text_separator"] = [
     # Special characters
     "\u200b",  # Zero-width space (used in some Asian languages)
 ]
+
+
+# =============================================================================
+# GRAND DÉBAT NATIONAL - Domain-specific prompts
+# =============================================================================
+
+PROMPTS["grand_debat_entity_types"] = [
+    "OPINION",
+    "PROPOSITION",
+    "DOLEANCE",
+    "VERBATIM",
+    "THEMATIQUE",
+    "ACTEUR_INSTITUTIONNEL",
+    "SERVICE_PUBLIC",
+    "TYPE_IMPOT",
+    "MESURE_ECOLOGIQUE",
+    "NIVEAU_CONFIANCE",
+    "COURANT_IDEOLOGIQUE",
+    "MODE_SCRUTIN",
+    "REFORME_DEMOCRATIQUE",
+    "REFORME_FISCALE",
+    "CONSENSUS",
+]
+
+PROMPTS["grand_debat_relationship_types"] = [
+    "EXPRIME",           # Contribution → Opinion
+    "FORMULE",           # Contribution → Proposition
+    "FAIT_REMONTER",     # Contribution → Doleance
+    "CONTIENT",          # Contribution → Verbatim
+    "TRADUIT",           # Contribution → NiveauConfiance
+    "CONCERNE",          # Doleance → ServicePublic
+    "SINSCRIT_DANS",     # Opinion → CourantIdeologique
+    "CONTRIBUE_A",       # Opinion → Consensus
+    "PORTE_SUR_IMPOT",   # ReformeFiscale → TypeImpot
+    "PROPOSE",           # ReformeDemocratique → ModeScrutin
+    "CIBLE",             # NiveauConfiance → ActeurInstitutionnel
+    "EST_TYPE_DE",       # ReformeDemocratique/ReformeFiscale → Proposition
+]
+
+PROMPTS[
+    "grand_debat_extraction"
+] = """-Objectif-
+Extraire des informations structurées d'une contribution citoyenne au Grand Débat National (France, 2019).
+Ces contributions proviennent des "Cahiers de doléances" déposés dans les mairies.
+
+-Types d'entités à extraire-
+1. OPINION: Une position ou prise de position sur un sujet
+   - position: "pour", "contre", ou "nuancé"
+   - sujet: le sujet de l'opinion
+   - intensite: force de l'opinion (0.0 à 1.0)
+
+2. PROPOSITION: Une proposition concrète de réforme ou de changement
+   - titre: titre court de la proposition
+   - description: description détaillée
+   - categorie: "democratique", "fiscale", "sociale", "ecologique", etc.
+
+3. DOLEANCE: Une plainte ou grief exprimé
+   - objet: l'objet de la plainte
+   - gravite: "faible", "moyenne", "forte"
+
+4. VERBATIM: Une citation notable représentative
+   - texte: le texte cité
+   - estTypique: true si typique du sentiment général
+
+5. THEMATIQUE: Catégorie thématique (Fiscalité, Politique, Justice, Immigration, Écologie, Social, etc.)
+   - nom: nom de la thématique
+
+6. ACTEUR_INSTITUTIONNEL: Entité gouvernementale ou institution mentionnée
+   - nom: nom de l'acteur
+   - type: "gouvernement", "collectivite", "institution", "entreprise_publique"
+
+7. SERVICE_PUBLIC: Service public référencé
+   - nom: nom du service
+   - domaine: "sante", "education", "transport", "securite", etc.
+
+8. TYPE_IMPOT: Type d'impôt ou taxe mentionné
+   - nom: nom de l'impôt (CSG, ISF, TVA, taxe foncière, etc.)
+   - categorie: "direct", "indirect", "local"
+
+9. MESURE_ECOLOGIQUE: Mesure environnementale proposée
+   - nom: nom de la mesure
+   - domaine: "energie", "transport", "agriculture", "dechets"
+
+10. NIVEAU_CONFIANCE: Niveau de confiance envers une institution
+    - valeur: "très faible", "faible", "moyen", "élevé"
+    - cible: l'institution concernée
+
+11. MODE_SCRUTIN: Mode de scrutin ou de vote proposé
+    - nom: RIC, proportionnelle, vote blanc, etc.
+
+12. REFORME_DEMOCRATIQUE: Réforme des institutions démocratiques
+    - nom: nom de la réforme
+    - description: description
+
+13. REFORME_FISCALE: Réforme fiscale proposée
+    - nom: nom de la réforme
+    - description: description
+
+-Types de relations-
+1. EXPRIME: Contribution → Opinion (une contribution exprime une opinion)
+2. FORMULE: Contribution → Proposition (une contribution formule une proposition)
+3. FAIT_REMONTER: Contribution → Doleance (une contribution fait remonter une doléance)
+4. CONTIENT: Contribution → Verbatim (une contribution contient un verbatim)
+5. TRADUIT: Contribution → NiveauConfiance (une contribution traduit un niveau de confiance)
+6. CONCERNE: Doleance → ServicePublic (une doléance concerne un service public)
+7. SINSCRIT_DANS: Opinion → CourantIdeologique (une opinion s'inscrit dans un courant)
+8. PORTE_SUR_IMPOT: ReformeFiscale → TypeImpot (une réforme porte sur un type d'impôt)
+9. PROPOSE: ReformeDemocratique → ModeScrutin (une réforme propose un mode de scrutin)
+
+-Format de sortie-
+Pour chaque entité, format: ("entity"{tuple_delimiter}<type>{tuple_delimiter}<name>{tuple_delimiter}<properties_json>)
+Pour chaque relation, format: ("relationship"{tuple_delimiter}<source>{tuple_delimiter}<target>{tuple_delimiter}<relation_type>{tuple_delimiter}<weight>)
+
+-Exemples-
+Texte: "Suppression de la CSG pour les retraités qui gagnent moins de 2000€"
+Sortie:
+("entity"{tuple_delimiter}"PROPOSITION"{tuple_delimiter}"Suppression CSG retraités"{tuple_delimiter}{{"titre": "Suppression CSG retraités", "description": "Supprimer la CSG pour les retraités gagnant moins de 2000€", "categorie": "fiscale"}}){record_delimiter}
+("entity"{tuple_delimiter}"TYPE_IMPOT"{tuple_delimiter}"CSG"{tuple_delimiter}{{"nom": "CSG", "categorie": "direct"}}){record_delimiter}
+("relationship"{tuple_delimiter}"Suppression CSG retraités"{tuple_delimiter}"CSG"{tuple_delimiter}"PORTE_SUR_IMPOT"{tuple_delimiter}0.9){record_delimiter}
+{completion_delimiter}
+
+-Métadonnées de la contribution-
+Commune: {commune}
+Démographie: {demographic}
+Numéro: {contribution_number}
+
+-Texte à analyser-
+{input_text}
+
+-Sortie-
+"""
+
+PROMPTS[
+    "grand_debat_continue_extraction"
+] = """De nombreuses entités ont pu être manquées. Ajoutez-les ci-dessous en utilisant le même format:
+"""
+
+PROMPTS[
+    "grand_debat_if_loop_extraction"
+] = """Certaines entités semblent avoir été manquées. Répondez OUI | NON s'il reste des entités à ajouter.
+"""
+
+PROMPTS[
+    "grand_debat_summarize_contribution"
+] = """Vous êtes un assistant qui résume les contributions citoyennes du Grand Débat National.
+
+Résumez la contribution suivante en identifiant:
+1. Les thématiques principales abordées
+2. Le sentiment général (positif, négatif, nuancé)
+3. Les propositions concrètes formulées
+4. Les doléances exprimées
+
+#######
+-Contribution-
+{contribution_text}
+#######
+-Résumé-
+"""
+
+PROMPTS[
+    "grand_debat_community_report"
+] = """Vous êtes un analyste du Grand Débat National qui produit des rapports de synthèse.
+
+# Objectif
+Rédigez un rapport synthétique sur un groupe de contributions citoyennes partageant des thématiques communes.
+Le rapport servira à informer les décideurs sur les préoccupations et propositions des citoyens.
+
+# Structure du rapport
+
+Le rapport doit inclure:
+
+- TITRE: Nom représentatif du groupe thématique
+- RÉSUMÉ: Synthèse des principales préoccupations et propositions
+- SCORE D'IMPACT: Score de 0-10 représentant l'importance du sujet
+- EXPLICATION DU SCORE: Justification en une phrase
+- CONSTATS DÉTAILLÉS: 3-7 constats clés avec explications
+
+Format JSON:
+{{
+    "title": <titre>,
+    "summary": <résumé>,
+    "rating": <score>,
+    "rating_explanation": <explication>,
+    "findings": [
+        {{"summary": <constat_1>, "explanation": <explication_1>}},
+        {{"summary": <constat_2>, "explanation": <explication_2>}}
+    ]
+}}
+
+# Données
+{input_text}
+
+# Sortie
+"""

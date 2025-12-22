@@ -91,6 +91,105 @@ def chunking_by_seperators(
     return results
 
 
+def chunking_by_contribution(
+    docs: list[str],
+    doc_keys: list[str],
+    tokenizer_wrapper: TokenizerWrapper,
+    contribution_delimiter: str = "____",
+    **kwargs,
+):
+    """
+    Split "Cahiers de doléances" by contribution delimiter.
+    Each contribution (separated by '____') becomes a separate chunk.
+
+    This chunker also extracts metadata from contribution headers:
+    - Contribution number
+    - Type (manuscrit/dactylographié)
+    - Demographic (homme/femme/couple/collectif)
+    - Word/line count
+    """
+    from .entity_extraction.grand_debat_module import (
+        parse_contribution_header,
+        extract_commune_from_filename,
+    )
+
+    results = []
+
+    for doc_idx, (doc_content, doc_key) in enumerate(zip(docs, doc_keys)):
+        # Extract commune name from document key (filename)
+        commune = extract_commune_from_filename(doc_key)
+
+        # Split by contribution delimiter
+        contributions = doc_content.split(contribution_delimiter)
+
+        for contrib_idx, contrib_text in enumerate(contributions):
+            contrib_text = contrib_text.strip()
+            if not contrib_text:
+                continue
+
+            # Skip page headers/footers that appear between contributions
+            if contrib_text.startswith("Cahiers de doléances") or len(contrib_text) < 50:
+                continue
+
+            # Parse contribution header for metadata
+            metadata = parse_contribution_header(contrib_text)
+
+            # Calculate token count
+            tokens = tokenizer_wrapper.encode(contrib_text)
+
+            results.append({
+                "tokens": len(tokens),
+                "content": contrib_text,
+                "chunk_order_index": contrib_idx,
+                "full_doc_id": doc_key,
+                # Grand Débat specific metadata
+                "contribution_number": metadata.get("number", contrib_idx + 1),
+                "contribution_type": metadata.get("type"),  # manuscrit/dactylographié
+                "demographic": metadata.get("demographic"),  # homme/femme/couple/collectif
+                "page_count": metadata.get("pages"),
+                "line_count": metadata.get("lines"),
+                "word_count": metadata.get("words"),
+                "commune": commune,
+            })
+
+    return results
+
+
+def get_chunks_by_contribution(
+    new_docs: dict,
+    tokenizer_wrapper: TokenizerWrapper = None,
+    contribution_delimiter: str = "____",
+) -> dict:
+    """
+    Get chunks from documents using contribution-based chunking.
+    Designed for "Cahiers de doléances" format.
+    """
+    inserting_chunks = {}
+    new_docs_list = list(new_docs.items())
+    docs = [new_doc[1]["content"] for new_doc in new_docs_list]
+    doc_keys = [new_doc[0] for new_doc in new_docs_list]
+
+    chunks = chunking_by_contribution(
+        docs=docs,
+        doc_keys=doc_keys,
+        tokenizer_wrapper=tokenizer_wrapper,
+        contribution_delimiter=contribution_delimiter,
+    )
+
+    for chunk in chunks:
+        # Generate unique chunk ID including contribution metadata
+        chunk_content = chunk["content"]
+        commune = chunk.get("commune", "unknown")
+        contrib_num = chunk.get("contribution_number", 0)
+        chunk_id = compute_mdhash_id(
+            f"{commune}-{contrib_num}-{chunk_content[:100]}",
+            prefix="contrib-"
+        )
+        inserting_chunks[chunk_id] = chunk
+
+    return inserting_chunks
+
+
 def get_chunks(new_docs, chunk_func=chunking_by_token_size, tokenizer_wrapper: TokenizerWrapper = None, **chunk_func_params):
     inserting_chunks = {}
     new_docs_list = list(new_docs.items())
@@ -472,16 +571,33 @@ async def _pack_single_community_describe(
 
     
 
-    # 1. 准备原始数据
+    # 1. 准备原始数据 - Filter out nodes that don't exist in the graph
     nodes_in_order = sorted(community["nodes"])
     edges_in_order = sorted(community["edges"], key=lambda x: x[0] + x[1])
 
-    nodes_data = await asyncio.gather(
-        *[knwoledge_graph_inst.get_node(n) for n in nodes_in_order]
+    # Check which nodes actually exist
+    nodes_exist = await asyncio.gather(
+        *[knwoledge_graph_inst.has_node(n) for n in nodes_in_order]
     )
+    valid_nodes = [n for n, exists in zip(nodes_in_order, nodes_exist) if exists]
+
+    # Only get data for valid nodes
+    nodes_data = await asyncio.gather(
+        *[knwoledge_graph_inst.get_node(n) for n in valid_nodes]
+    )
+    nodes_in_order = valid_nodes  # Update to only include valid nodes
+
+    # Filter edges to only include those with valid endpoints
+    valid_node_set = set(valid_nodes)
+    valid_edges = [(src, tgt) for src, tgt in edges_in_order
+                   if src in valid_node_set and tgt in valid_node_set]
+    edges_in_order = valid_edges
+
     edges_data = await asyncio.gather(
         *[knwoledge_graph_inst.get_edge(src, tgt) for src, tgt in edges_in_order]
     )
+    # Filter out None edges
+    edges_data = [e for e in edges_data if e is not None]
 
 
     # 2. 定义模板和固定开销
@@ -852,9 +968,9 @@ async def _find_most_related_edges_from_entities(
     )
     all_edges_data = truncate_list_by_token_size(
         all_edges_data,
-        key=lambda x: x["description"],
+        key=lambda x: x.get("description", x.get("relationship_type", "")),
         max_token_size=query_param.local_max_token_for_local_context,
-        tokenizer_wrapper=tokenizer_wrapper, 
+        tokenizer_wrapper=tokenizer_wrapper,
     )
     return all_edges_data
 
@@ -929,7 +1045,7 @@ async def _build_local_query_context(
                 i,
                 e["src_tgt"][0],
                 e["src_tgt"][1],
-                e["description"],
+                e.get("description", e.get("relationship_type", "")),
                 e["weight"],
                 e["rank"],
             ]

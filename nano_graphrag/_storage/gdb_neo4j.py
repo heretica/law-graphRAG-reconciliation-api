@@ -354,32 +354,43 @@ class Neo4jStorage(BaseGraphStorage):
     ):
         if not edges_data:
             return
-        
-        edges_params = []
+
+        # Group edges by relationship type for typed relationship creation
+        edges_by_type = {}
         for source_id, target_id, edge_data in edges_data:
-            edge_data_copy = edge_data.copy() 
+            edge_data_copy = edge_data.copy()
             edge_data_copy.setdefault("weight", 0.0)
-            
-            edges_params.append({
+
+            # Extract relationship type (default to RELATED if not specified)
+            rel_type = edge_data_copy.pop("relationship_type", "RELATED").upper()
+            # Sanitize relationship type for Neo4j (remove special chars)
+            rel_type = rel_type.replace(" ", "_").replace("-", "_")
+
+            if rel_type not in edges_by_type:
+                edges_by_type[rel_type] = []
+
+            edges_by_type[rel_type].append({
                 "source_id": source_id,
                 "target_id": target_id,
                 "edge_data": edge_data_copy
             })
-        
+
         async with self.async_driver.session() as session:
-            await session.run(
-                f"""
-                UNWIND $edges AS edge
-                MATCH (s:`{self.namespace}`)
-                WHERE s.id = edge.source_id
-                WITH edge, s
-                MATCH (t:`{self.namespace}`)
-                WHERE t.id = edge.target_id
-                MERGE (s)-[r:RELATED]->(t)
-                SET r += edge.edge_data
-                """,
-                edges=edges_params
-            )
+            for rel_type, edges_params in edges_by_type.items():
+                # Use dynamic relationship type from edge_data
+                await session.run(
+                    f"""
+                    UNWIND $edges AS edge
+                    MATCH (s:`{self.namespace}`)
+                    WHERE s.id = edge.source_id
+                    WITH edge, s
+                    MATCH (t:`{self.namespace}`)
+                    WHERE t.id = edge.target_id
+                    MERGE (s)-[r:`{rel_type}`]->(t)
+                    SET r += edge.edge_data
+                    """,
+                    edges=edges_params
+                )
         
 
 
@@ -394,17 +405,16 @@ class Neo4jStorage(BaseGraphStorage):
         max_level = self.global_config["max_graph_cluster_size"]
         async with self.async_driver.session() as session:
             try:
-                # Project the graph with undirected relationships
+                # Project the graph with all relationship types (including typed Grand Débat relationships)
+                # Use wildcard '*' to include all relationship types
                 await session.run(
                     f"""
                     CALL gds.graph.project(
                         'graph_{self.namespace}',
                         ['{self.namespace}'],
+                        '*',
                         {{
-                            RELATED: {{
-                                orientation: 'UNDIRECTED',
-                                properties: ['weight']
-                            }}
+                            relationshipProperties: 'weight'
                         }}
                     )
                     """
