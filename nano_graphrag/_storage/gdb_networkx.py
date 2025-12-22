@@ -25,60 +25,23 @@ class NetworkXStorage(BaseGraphStorage):
         return None
 
     @staticmethod
-    def _sanitize_value(value):
-        """Sanitize a value for GraphML storage (only supports str, int, float, bool)."""
-        if value is None:
-            return ""
-        if isinstance(value, (str, int, float, bool)):
-            return value
-        if isinstance(value, type):
-            # Handle Python type objects (e.g., str, int, list)
-            return value.__name__
-        if isinstance(value, (list, dict, set)):
-            return str(value)
-        return str(value)
-
-    @staticmethod
-    def _sanitize_graph_for_graphml(graph: nx.Graph) -> nx.Graph:
-        """Sanitize all node and edge attributes for GraphML compatibility."""
-        sanitized = graph.copy()
-
-        # Sanitize node attributes
-        for node_id in sanitized.nodes():
-            node_data = sanitized.nodes[node_id]
-            for key, value in list(node_data.items()):
-                node_data[key] = NetworkXStorage._sanitize_value(value)
-
-        # Sanitize edge attributes
-        for u, v in sanitized.edges():
-            edge_data = sanitized.edges[u, v]
-            for key, value in list(edge_data.items()):
-                edge_data[key] = NetworkXStorage._sanitize_value(value)
-
-        return sanitized
-
-    @staticmethod
     def write_nx_graph(graph: nx.Graph, file_name):
         logger.info(
             f"Writing graph with {graph.number_of_nodes()} nodes, {graph.number_of_edges()} edges"
         )
-        # Sanitize graph data before writing to GraphML
-        sanitized_graph = NetworkXStorage._sanitize_graph_for_graphml(graph)
-        nx.write_graphml(sanitized_graph, file_name)
+        nx.write_graphml(graph, file_name)
 
     @staticmethod
     def stable_largest_connected_component(graph: nx.Graph) -> nx.Graph:
         """Refer to https://github.com/microsoft/graphrag/index/graph/utils/stable_lcc.py
         Return the largest connected component of the graph, with nodes and edges sorted in a stable way.
-
-        NOTE: We do NOT normalize/uppercase node IDs to preserve the original IDs
-        for cluster data mapping back to self._graph.
         """
         try:
             from graspologic.utils import largest_connected_component
             graph = graph.copy()
             graph = cast(nx.Graph, largest_connected_component(graph))
-            # Don't normalize node IDs - preserve original IDs for cluster mapping
+            node_mapping = {node: html.unescape(node.upper().strip()) for node in graph.nodes()}  # type: ignore
+            graph = nx.relabel_nodes(graph, node_mapping)
             return NetworkXStorage._stabilize_graph(graph)
         except ImportError:
             # Fallback implementation using NetworkX
@@ -91,7 +54,10 @@ class NetworkXStorage(BaseGraphStorage):
             largest_component = max(components, key=len)
             graph = graph.subgraph(largest_component).copy()
 
-            # Don't normalize node IDs - preserve original IDs for cluster mapping
+            # Normaliser les noms de nœuds
+            node_mapping = {node: html.unescape(node.upper().strip()) for node in graph.nodes()}
+            graph = nx.relabel_nodes(graph, node_mapping)
+
             return NetworkXStorage._stabilize_graph(graph)
 
     @staticmethod
@@ -247,12 +213,9 @@ class NetworkXStorage(BaseGraphStorage):
                 results[cluster_key]["edges"].update(
                     [tuple(sorted(e)) for e in this_node_edges]
                 )
-                # Handle nodes without source_id attribute
-                source_id = node_data.get("source_id", "")
-                if source_id:
-                    results[cluster_key]["chunk_ids"].update(
-                        source_id.split(GRAPH_FIELD_SEP)
-                    )
+                results[cluster_key]["chunk_ids"].update(
+                    node_data["source_id"].split(GRAPH_FIELD_SEP)
+                )
                 max_num_ids = max(max_num_ids, len(results[cluster_key]["chunk_ids"]))
 
         ordered_levels = sorted(levels.keys())
